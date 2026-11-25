@@ -19,8 +19,8 @@ import { readFileSync as __rf, readdirSync as __rd } from 'node:fs'
   const malos = tvFiles.filter((f) => /\binset\s*:/.test(__rf(f, 'utf8')))
   // 2026-11-05: Chrome 47 no conoce 'America/Argentina/Buenos_Aires' (RangeError en toLocaleTimeString):
   // la TV de la fila se caía entera. Nada de timeZone de Intl en componentes de TV.
-  // 2026-11-05: sin animaciones (Samsung) el número de "Pasá a la estación" tiene que ser el siguiente.
-  if (!/SIN_ANIM \? \(\s*<span style=\{DIGITO\}>\{posicion \+ 1\}<\/span>/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ VistaChau: sin animaciones tiene que mostrar sólo posicion + 1'); process.exit(1) }
+  // 2026-11-05 / 11-25: el número de "Pasá a la estación" es sólo el siguiente, fijo, en todas las pantallas.
+  if (!/data-testid=\"chau-numero\"[^>]*>\s*<span style=\{DIGITO\}>\{posicion \+ 1\}<\/span>\s*<\/div>/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ VistaChau: tiene que mostrar sólo posicion + 1, fijo'); process.exit(1) }
   // 2026-11-05: la Samsung se traba después de varios videos y sólo se destraba recargando: el aviso
   // inline de index.html tiene que recargar sola la TV con 2 videos trabados seguidos.
   { const ix = __rf('index.html', 'utf8'); if (!/function videoTrabado\(\)[\s\S]{0,1800}location\.reload\(\)/.test(ix) || !/reportarVideo\(v, 'no avanzó en '[\s\S]{0,400}?videoTrabado\(\)/.test(ix)) { console.error('✗ index.html: falta la recarga sola con videos trabados (videoTrabado)'); process.exit(1) } }
@@ -43,7 +43,14 @@ import { readFileSync as __rf, readdirSync as __rd } from 'node:fs'
   const cruzado = __rf('src/components/tv/VideoCruzado.jsx', 'utf8')
   const tarjeta = cruzado.slice(cruzado.indexOf('function TarjetaUnVideo'), cruzado.indexOf('function TarjetaUnVideo') + 2500)
   if (/zIndex: [2-9]/.test(tarjeta.split('<VideoEjercicio')[0])) { console.error('✗ TarjetaUnVideo: el póster quedó encima del video'); process.exit(1) }
-  if (!/UN_VIDEO && !\/\[\?&\]sinanim=0\//.test(lienzo0())) { console.error('✗ LienzoTv: las TVs Samsung tienen que ir sin animaciones CSS (si no, el video no se dibuja)'); process.exit(1) }
+  {
+    // "Pasá a la estación" sin animación en ninguna pantalla (2026-11-25): en Firefox Linux el giro
+    // dejaba clavado el número de la estación actual.
+    const est = readFileSync(new URL('../src/components/QueueTvEstacion.jsx', import.meta.url), 'utf8')
+    if (/caRoll/.test(est) || !/const ca = \(\) => \(\{\}\)/.test(est)) { console.error('✗ VistaChau: "Pasá a la estación" tiene que ir sin animaciones (número fijo de la próxima estación)'); process.exit(1) }
+  }
+  if (!/\{!\/\[\?&\]sinanim=0\/\.test\(/.test(lienzo0())) { console.error('✗ LienzoTv: las TVs tienen que ir sin animaciones CSS en todas las pantallas'); process.exit(1) }
+  if (/chau-flecha/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ VistaChau: volvió la flecha (se sacó el 2026-11-25)'); process.exit(1) }
   if (/export function LienzoTv[\s\S]{0,1500}position: 'fixed'/.test(lienzo)) { console.error('✗ LienzoTv volvió a position: fixed: la Samsung no dibuja el video'); process.exit(1) }
 }
 

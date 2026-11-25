@@ -695,29 +695,20 @@ function VistaEstacion({ box, boxes, fase, pos, line }) {
   )
 }
 
-// Cambio de estación (Cambio.dc): fondo oscuro con manchas; el acento sólo en la flecha, la
+// Cambio de estación (Cambio.dc): fondo oscuro con manchas; el acento sólo en la
 // etiqueta y el contorno del próximo box. El logo (persistente) queda arriba a la derecha.
-// Secuencia de entrada (una sola vez, al montarse; ver @keyframes ca* en tv/tokens.js). El reloj
-// "Arranca en" sigue viniendo de advances_at: la animación sólo mueve opacidad/posición del contenedor.
-// BASE_CA absorbe el fundido de entrada del estado (tvFadeIn, 0.7 s) para que no se coma el arranque.
-// Mismo criterio que LienzoTv (TvChrome.jsx): en las Samsung van sin animaciones salvo ?sinanim=0.
-const SIN_ANIM = (() => {
-  const q = typeof window !== 'undefined' ? window.location.search : ''
-  return /[?&]sinanim=1/.test(q) || (UN_VIDEO && !/[?&]sinanim=0/.test(q))
-})()
-const BASE_CA = 0.25
-const ca = (nombre, dur, delay, easing = 'cubic-bezier(0.22,1,0.36,1)') => ({
-  animation: `${nombre} ${dur}s ${easing} ${(BASE_CA + delay).toFixed(2)}s both`,
-})
-// Ventana del número que rueda: una línea de 1 em (440). Con 330 la tinta de Geist 900 entraba con
+// "Pasá a la estación" va SIN animaciones en todas las pantallas (Mateo, 2026-11-25: "hay que
+// sacarle la animación porque tarda a veces"; en Firefox Linux el número quedaba clavado en el de
+// la estación actual). Todo se dibuja ya en su estado final: el número es el de la próxima estación
+// y el contorno de acento está sobre ese box. Control: scripts/check-tv-legacy.mjs.
+const ca = () => ({})
+// Ventana del número: una línea de 1 em (440). Con 330 la tinta de Geist 900 entraba con
 // 3 px de margen y cualquier otra fuente (o la Geist sin cargar) cortaba el pie del número y dejaba
 // asomar una franja del anterior arriba. Control: scripts/check-tv-numeros.mjs.
 const DIGITO_PX = 440
 const DIGITO = { fontSize: DIGITO_PX, fontWeight: 900, lineHeight: `${DIGITO_PX}px`, height: DIGITO_PX, letterSpacing: -22, display: 'block' }
 
 function VistaChau({ box, boxes, posicion, acento, line }) {
-  // Hacia dónde se camina a la próxima estación: se configura por línea en el admin (production_lines.flecha).
-  const izquierda = line?.flecha === 'izquierda'
   const segundos = useCountdown(box.advances_at)
   const total = boxes?.length || 0
   const esUltima = posicion >= total
@@ -749,22 +740,10 @@ function VistaChau({ box, boxes, posicion, acento, line }) {
             <span className="ca-anim" style={{ ...titulo, ...ca('caTitle', 0.5, 0.4) }}>
               Pasá a la<br />estación
             </span>
-            <svg data-testid="chau-flecha" data-direccion={izquierda ? 'izquierda' : 'derecha'} width="200" height="200" viewBox="0 0 24 24" fill="none" stroke={acento} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={izquierda ? { WebkitTransform: 'scaleX(-1)', transform: 'scaleX(-1)' } : undefined}>
-              <path className="ca-anim" d="M4 12h15M13 6l6 6-6 6" style={{ strokeDasharray: 40, ...ca('caArrow', 0.5, 0.5) }} />
-            </svg>
-            {/* Ventana de un dígito: sube el actual (atenuado) y entra el siguiente desde abajo. */}
+            {/* Sin flecha (Mateo, 2026-11-25: confundía). */}
+            {/* Ventana de un dígito: el número de la próxima estación, fijo. */}
             <div data-testid="chau-numero" style={{ height: DIGITO_PX, overflow: 'hidden', paddingRight: 22, marginRight: -22 }}>
-              {/* En las Samsung (UN_VIDEO) las animaciones van apagadas: sin el giro se quedaba a la
-                  vista el número VIEJO ("Pasá a la estación 2" estando en la 2, 2026-11-05). Ahí va
-                  sólo el siguiente, fijo. Control: scripts/check-tv-legacy.mjs. */}
-              {SIN_ANIM ? (
-                <span style={DIGITO}>{posicion + 1}</span>
-              ) : (
-                <div className="ca-anim" style={{ display: 'flex', flexDirection: 'column', ...ca('caRoll', 0.4, 1.0, 'cubic-bezier(0.33,0,0.2,1)') }}>
-                  <span style={{ ...DIGITO, color: COLOR.texto45 }}>{posicion}</span>
-                  <span style={DIGITO}>{posicion + 1}</span>
-                </div>
-              )}
+              <span style={DIGITO}>{posicion + 1}</span>
             </div>
           </>
         )}
@@ -793,13 +772,13 @@ function VistaChau({ box, boxes, posicion, acento, line }) {
               )
             })}
           </Grilla>
-          {/* Contorno de acento: arranca sobre el box que se deja y se desliza al siguiente. */}
+          {/* Contorno de acento: fijo sobre el box al que tiene que ir. */}
           {!esUltima && total > 0 && (
             <div
               className="ca-anim"
               data-testid="chau-anillo"
               style={{
-                position: 'absolute', top: 0, height: 96, width: ancho, left: `calc((${ancho} + ${GAP}px) * ${posicion - 1})`,
+                position: 'absolute', top: 0, height: 96, width: ancho, left: `calc((${ancho} + ${GAP}px) * ${posicion})`,
                 borderRadius: RADIO.tarjeta, boxSizing: 'border-box', border: `${BORDE_ACENTO_PX}px solid ${acento}`, background: COLOR.superficie,
                 zIndex: 0, pointerEvents: 'none', ...ca('caRing', 0.5, 1.1),
               }}
