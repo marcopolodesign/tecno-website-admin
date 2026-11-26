@@ -32,6 +32,7 @@ import { LienzoTv, useLienzo } from './tv/TvChrome'
 import { ChipsElementos, ChipElemento } from './tv/Elementos'
 import logoLottie from '../assets/tf-logo.lottie.json'
 import VideoCruzado, { PrecargaVideos } from './tv/VideoCruzado'
+import { VideoUnicoHost } from './tv/VideoUnico'
 import { setVideosLocales, exerciseMedia } from '../lib/exerciseMedia'
 import { precargarVideos } from './tv/precargaBlob'
 import { BORDE_ACENTO_PX, BORDE, COLOR, GEIST, MONO, RADIO, acentoDe, etiqueta, superficie, velo, UN_VIDEO } from './tv/tokens'
@@ -925,6 +926,7 @@ export default function QueueTvEstacion({ overrideLineaId, overridePosicion } = 
         <style>{KEYFRAMES}</style>
         <FondoManchas acento={acento} />
         <PrecargaVideos filas={boxVista?.ejercicios || []} />
+        {UN_VIDEO && <VideoUnicoHost />}
         <LogoTF grupo={grupo} />
         <Crossfade stateKey={estado.estado}>
           <VistaEstado estado={estado} box={boxVista} boxes={boxesVista} posicion={pos} line={line} fase={fase} acento={acento} />

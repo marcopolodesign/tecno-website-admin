@@ -23,7 +23,7 @@ import { readFileSync as __rf, readdirSync as __rd } from 'node:fs'
   if (!/data-testid=\"chau-numero\"[^>]*>\s*<span style=\{DIGITO\}>\{posicion \+ 1\}<\/span>\s*<\/div>/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ VistaChau: tiene que mostrar sólo posicion + 1, fijo'); process.exit(1) }
   // 2026-11-05: la Samsung se traba después de varios videos y sólo se destraba recargando: el aviso
   // inline de index.html tiene que recargar sola la TV con 2 videos trabados seguidos.
-  { const ix = __rf('index.html', 'utf8'); if (!/function videoTrabado\(\)[\s\S]{0,1800}location\.reload\(\)/.test(ix) || !/reportarVideo\(v, 'no avanzó en '[\s\S]{0,400}?videoTrabado\(\)/.test(ix)) { console.error('✗ index.html: falta la recarga sola con videos trabados (videoTrabado)'); process.exit(1) } }
+  { const ix = __rf('index.html', 'utf8'); if (!/function recargarPorVideo\([\s\S]{0,900}location\.reload\(\)/.test(ix) || !/function videoTrabado\(\)[\s\S]{0,300}recargarPorVideo\(/.test(ix) || !/reportarVideo\(v, 'no avanzó en '[\s\S]{0,400}?videoTrabado\(\)/.test(ix)) { console.error('✗ index.html: falta la recarga sola con videos trabados (videoTrabado)'); process.exit(1) } }
   // 2026-11-14: la TV reporta su estado y sus eventos al Monitor de TVs (tv_reportar).
   { const ix = __rf('index.html', 'utf8'); if (!/rpc\/tv_reportar/.test(ix) || !/tvEvento\('video_trabado'/.test(ix) || !/tvEvento\('recarga'/.test(ix)) { console.error('✗ index.html: falta la telemetría al Monitor de TVs (tv_reportar)'); process.exit(1) } }
   // 2026-11-18 prueba 4: la TV prueba el server local del gimnasio y reporta de dónde salió cada video.
@@ -50,6 +50,10 @@ import { readFileSync as __rf, readdirSync as __rd } from 'node:fs'
     if (/caRoll/.test(est) || !/const ca = \(\) => \(\{\}\)/.test(est)) { console.error('✗ VistaChau: "Pasá a la estación" tiene que ir sin animaciones (número fijo de la próxima estación)'); process.exit(1) }
   }
   if (!/\{!\/\[\?&\]sinanim=0\/\.test\(/.test(lienzo0())) { console.error('✗ LienzoTv: las TVs tienen que ir sin animaciones CSS en todas las pantallas'); process.exit(1) }
+  // 2026-11-26: en las Samsung la estación usa UN <video> que nunca se desarma (tv/VideoUnico.jsx), y la
+  // página se recarga rápido si un video no arranca habiendo andado otro (index.html, RAPIDA_SEG).
+  if (!/UN_VIDEO && <VideoUnicoHost \/>/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ Estación: falta el <video> único (VideoUnicoHost) en modo UN_VIDEO'); process.exit(1) }
+  if (!/RAPIDA_SEG/.test(__rf('index.html', 'utf8'))) { console.error('✗ index.html: falta la recarga rápida por video que no arranca'); process.exit(1) }
   if (/chau-flecha/.test(__rf('src/components/QueueTvEstacion.jsx', 'utf8'))) { console.error('✗ VistaChau: volvió la flecha (se sacó el 2026-11-25)'); process.exit(1) }
   if (/export function LienzoTv[\s\S]{0,1500}position: 'fixed'/.test(lienzo)) { console.error('✗ LienzoTv volvió a position: fixed: la Samsung no dibuja el video'); process.exit(1) }
 }

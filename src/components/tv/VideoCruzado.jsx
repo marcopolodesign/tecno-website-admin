@@ -11,6 +11,7 @@ import { exerciseMedia } from '../../lib/exerciseMedia'
 import VideoEjercicio from '../VideoEjercicio'
 import { COLOR, RADIO, UN_VIDEO } from './tokens'
 import { avisarAvance, useTurnoVideo } from './turnoVideo'
+import { soltarVideoUnico, tomarVideoUnico, videoUnicoActivo } from './VideoUnico'
 
 const FADE_MS = 450
 const ESPERA_MAX_MS = 2500 // si un video no carga, se muestra igual pasado este tiempo
@@ -43,8 +44,23 @@ function TarjetaUnVideo({ fila, style, iconoSinVideo }) {
   if (!slot.current) slot.current = `tarjeta-${++contadorTarjetas}`
   const clave = media.kind === 'hosted' && media.src ? slot.current : null
   const esDueño = useTurnoVideo(clave)
+  // Con el host montado (pantalla de estación), el <video> es uno solo para toda la pantalla y se
+  // muda a esta tarjeta cuando le toca el turno (ver tv/VideoUnico.jsx).
+  const caja = useRef(null)
+  const unico = videoUnicoActivo()
+  const conVideo = esDueño && media.kind === 'hosted' && !!media.src
+  useEffect(() => {
+    if (!unico || !conVideo) return undefined
+    const cont = caja.current
+    tomarVideoUnico(cont, {
+      dueño: slot.current, src: media.src, srcRespaldo: media.srcRespaldo, poster: media.poster, recorte: media.recorte,
+      style: media.style, dataClave: claveEjercicio(fila), alProgreso: (t) => avisarAvance(clave, t),
+    })
+    return () => soltarVideoUnico(cont, slot.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unico, conVideo, media.src, claveEjercicio(fila)])
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', background: COLOR.fondo, overflow: 'hidden', ...style }}>
+    <div ref={caja} style={{ position: 'relative', width: '100%', height: '100%', background: COLOR.fondo, overflow: 'hidden', ...style }}>
       {media.kind === 'hosted' && media.poster && (
         <img src={media.poster} alt={fila?.name || ''} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 0 }} />
       )}
@@ -52,7 +68,7 @@ function TarjetaUnVideo({ fila, style, iconoSinVideo }) {
         <img src={media.src} alt={fila?.name || ''} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 0 }} />
       )}
       {media.kind !== 'hosted' && media.kind !== 'image' && sinVideoIcono(iconoSinVideo)}
-      {esDueño && media.kind === 'hosted' && media.src && (
+      {!unico && conVideo && (
         <VideoEjercicio
           key={slot.current}
           data-clave={claveEjercicio(fila)}

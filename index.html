@@ -390,7 +390,9 @@
             if (!v.__tv || v.__tv.src !== src) v.__tv = { desde: ahora, t0: v.currentTime, src: src, rearmado: v.__tvRearmadoSrc === src ? 1 : 0 };
             var s = v.__tv;
             if (s.listo || s.reportado || !src) continue;
+            if (!v.__tvEspera) v.__tvEspera = ahora;
             if (v.currentTime > s.t0 + 0.3 && !v.paused) {
+              v.__tvEspera = 0;
               s.listo = 1;
               cont.videos_ok++;
               if (!videoOk || trabadosSeguidos) tvEvento('video_ok', codigoDe(src) + ' corre', null);
@@ -398,6 +400,11 @@
               if (!videoOk) { videoOk = true; etapa('video-ok'); }
               continue;
             }
+            // 2026-11-26 (prueba de 5 socios, A5 clavada ~50 s): en la Samsung, si en esta carga ya corrió
+            // algún video y éste no arranca en RAPIDA_SEG (contando aunque haya pasado a la fuente de
+            // respaldo), no es la red: es el decodificador que no soltó. Se recarga ya, sin esperar
+            // respaldos ni rearmado. Mismo tope de una recarga cada 2 min.
+            if (TIZEN && videoOk && v.__tvEspera && ahora - v.__tvEspera >= RAPIDA_SEG * 1000 && !algunoCorre(v)) { s.reportado = 1; cont.trabados++; tvEvento('video_trabado', codigoDe(src) + ' no arrancó en ' + RAPIDA_SEG + ' s con otro video ya andando: recarga rápida', { readyState: v.readyState, networkState: v.networkState }); recargarPorVideo('recarga rápida: video que no arranca'); continue; }
             // 2026-11-18: antes de dar el video por trabado (y terminar recargando la página = pantalla
             // blanca), se rearma sólo el <video>: se le saca la fuente, se vacía y se le vuelve a poner.
             // Si con eso tampoco avanza en VIDEO_SEG, sigue el camino de siempre (aviso + recarga).
@@ -417,19 +424,28 @@
         }
         w.__tvRearmarVideo = rearmarVideo;
         var trabadosSeguidos = 0;
+        var TIZEN = /Tizen/i.test(navigator.userAgent || ''), RAPIDA_SEG = 10;
+        function algunoCorre(menos) {
+          var vs = d.getElementsByTagName('video');
+          for (var k = 0; k < vs.length; k++) if (vs[k] !== menos && !vs[k].paused && vs[k].__tv && vs[k].__tv.listo) return true;
+          return false;
+        }
+        function recargarPorVideo(motivo) {
+          var ultima = 0;
+          try { ultima = +(w.sessionStorage.getItem('tvRecargaVideo') || 0); } catch (e) {}
+          var ahora = new Date().getTime();
+          if (ahora - ultima < 120000) return;
+          try { w.sessionStorage.setItem('tvRecargaVideo', '' + ahora); } catch (e) {}
+          etapa('video-recarga');
+          cont.recargas++;
+          tvEvento('recarga', motivo, null, true);
+          setTimeout(function () { w.location.reload(); }, 300);
+        }
         function videoTrabado() {
           trabadosSeguidos++;
           setTimeout(function () {
             if (!trabadosSeguidos) return;
-            var ultima = 0;
-            try { ultima = +(w.sessionStorage.getItem('tvRecargaVideo') || 0); } catch (e) {}
-            var ahora = new Date().getTime();
-            if (ahora - ultima < 120000) return;
-            try { w.sessionStorage.setItem('tvRecargaVideo', '' + ahora); } catch (e) {}
-            etapa('video-recarga');
-            cont.recargas++;
-            tvEvento('recarga', 'video trabado 15 s sin ningún otro corriendo', null, true);
-            setTimeout(function () { w.location.reload(); }, 300);
+            recargarPorVideo('video trabado 15 s sin ningún otro corriendo');
           }, 15000);
         }
         w.__tvVideoTrabado = videoTrabado;
