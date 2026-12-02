@@ -93,10 +93,10 @@ const negocioNav = [
 ]
 
 const catalogoNav = [
-  { name: 'Catálogo', href: '/catalogo', icon: RectangleGroupIcon, roles: ['super_admin', 'admin', 'coach'] },
+  { beta: true, name: 'Catálogo', href: '/catalogo', icon: RectangleGroupIcon, roles: ['super_admin', 'admin', 'coach'] },
   { name: 'Rutinas', href: '/routines', icon: ClipboardDocumentListIcon, roles: ['super_admin', 'admin', 'coach'] },
-  { name: 'Arquetipos', href: '/arquetipos', icon: UserGroupIcon, roles: ['super_admin', 'admin', 'coach'] },
-  { name: 'Equipamiento', href: '/equipamiento', icon: WrenchScrewdriverIcon, roles: ['super_admin', 'admin', 'coach'] },
+  { beta: true, name: 'Arquetipos', href: '/arquetipos', icon: UserGroupIcon, roles: ['super_admin', 'admin', 'coach'] },
+  { beta: true, name: 'Equipamiento', href: '/equipamiento', icon: WrenchScrewdriverIcon, roles: ['super_admin', 'admin', 'coach'] },
 ]
 
 const queueNav = [
@@ -150,10 +150,11 @@ const Sidebar = ({ userRole, userEmail, mobileMenuOpen, onCloseMobileMenu, onLog
 
   const canSeeFitness = userEmail && FITNESS_ALLOWED_EMAILS.includes(userEmail.toLowerCase())
 
-  const visibles = (items) => items.filter((i) => userRole && i.roles.includes(userRole))
+  // Rutinas (biblioteca) la ve todo coach (Mateo, 2026-12-02); Catálogo/Arquetipos/Equipamiento siguen en la beta.
+  const visibles = (items) => items.filter((i) => userRole && i.roles.includes(userRole) && (!i.beta || canSeeFitness))
 
   const espacios = ESPACIOS
-    .filter((e) => !e.soloFitness || canSeeFitness)
+    .filter((e) => !e.soloFitness || canSeeFitness || userRole === 'coach')
     .map((e) => ({
       ...e,
       grupos: e.grupos
