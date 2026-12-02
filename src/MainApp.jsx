@@ -137,7 +137,7 @@ function MainApp() {
     // Coach - has access to fitness features (but only if email is allowed)
     if (role === 'coach') {
       // Caja/Productos/Deuda son mostrador — de recepción y administración, no del piso.
-      if (['/negocio', '/hoy', '/leads', '/prospects', '/funnel', '/caja', '/productos', '/deuda', '/configuracion'].includes(route)) return false
+      if (['/negocio', '/leads', '/prospects', '/funnel', '/caja', '/productos', '/deuda', '/configuracion'].includes(route)) return false
       return true // Access to users, content
     }
 

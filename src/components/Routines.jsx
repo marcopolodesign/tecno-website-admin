@@ -50,6 +50,7 @@ import PanelSustitutos from './PanelSustitutos'
 import PesoSugerido from './PesoSugerido'
 import RegistrarResultados from './RegistrarResultados'
 import Sidecart from './Sidecart'
+import bibliotecaService, { CATEGORIAS } from '../services/bibliotecaService'
 import PreviewApp from './PreviewApp'
 
 // No hay ícono de alfiler/thumbtack en Heroicons — se dibuja a mano, en el mismo estilo
@@ -293,6 +294,45 @@ export default function Routines() {
   //   ?nueva=<userId> abre "Nueva rutina" con el socio ya elegido
   const [searchParams, setSearchParams] = useSearchParams()
 
+  // Biblioteca de rutinas (2026-12-02): pestañas "De socios / Biblioteca". Una plantilla es una
+  // rutina sin socio con UNA sesión (la clase de un día); se edita con el mismo editor.
+  const [tab, setTab] = useState(searchParams.get('tab') === 'biblioteca' ? 'biblioteca' : 'socios')
+  const [plantillas, setPlantillas] = useState([])
+  const [plantillasLoading, setPlantillasLoading] = useState(true)
+  const [categoriaFiltro, setCategoriaFiltro] = useState('')
+  const [showPlantillaModal, setShowPlantillaModal] = useState(false)
+  const [plantillaForm, setPlantillaForm] = useState({ titulo: '', categoria: CATEGORIAS[0] })
+  const cargarPlantillas = () =>
+    bibliotecaService
+      .listar()
+      .then(setPlantillas)
+      .catch((error) => {
+        console.error('Error cargando la biblioteca:', error)
+        toast.error(error.message || 'No se pudo cargar la biblioteca', toastOptions)
+      })
+      .finally(() => setPlantillasLoading(false))
+  useEffect(() => { cargarPlantillas() }, [])
+  const crearPlantilla = async () => {
+    if (!plantillaForm.titulo.trim()) return
+    try {
+      setSaving(true)
+      const id = await bibliotecaService.crear({ titulo: plantillaForm.titulo, categoria: plantillaForm.categoria })
+      setShowPlantillaModal(false)
+      setPlantillaForm({ titulo: '', categoria: CATEGORIAS[0] })
+      await Promise.all([fetchData(), cargarPlantillas()])
+      fetchRoutineDetail(id)
+    } catch (error) {
+      toast.error(error.message || 'No se pudo crear la plantilla', toastOptions)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const diasDesde = (iso) => {
+    if (!iso) return 'nunca'
+    const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
+    return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : d < 7 ? `hace ${d} días` : d < 14 ? 'hace 1 semana' : `hace ${Math.floor(d / 7)} semanas`
+  }
+
   useEffect(() => {
     fetchData()
     supabase
@@ -312,7 +352,7 @@ export default function Routines() {
     if (loading) return
     const rutina = searchParams.get('rutina')
     const nueva = searchParams.get('nueva')
-    if (!rutina && !nueva) return
+    if (!rutina && !nueva) { if (searchParams.get('tab')) { searchParams.delete('tab'); setSearchParams(searchParams, { replace: true }) } return }
     if (rutina) fetchRoutineDetail(Number(rutina))
     if (nueva) {
       openRoutineModal()
@@ -321,6 +361,7 @@ export default function Routines() {
     }
     searchParams.delete('rutina')
     searchParams.delete('nueva')
+    searchParams.delete('tab')
     setSearchParams(searchParams, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, searchParams])
@@ -381,7 +422,8 @@ export default function Routines() {
   }
 
   // Filter routines
-  const filteredRoutines = routines.filter(r => {
+  const delSocio = routines.filter(r => !r.isTemplate && r.origen !== 'biblioteca')
+  const filteredRoutines = delSocio.filter(r => {
     const matchesSearch = !searchQuery || 
       r.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       r.users?.firstName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -521,6 +563,7 @@ export default function Routines() {
         setSelectedRoutine(null)
       }
       fetchData()
+      cargarPlantillas()
     } catch (error) {
       toast.error('Error al eliminar', toastOptions)
     }
@@ -1146,6 +1189,9 @@ export default function Routines() {
     )
   }
 
+  // Una plantilla de la biblioteca: rutina sin socio, una sola sesión, sin vigencia ni generación.
+  const esPlantilla = Boolean(selectedRoutine?.isTemplate && !selectedRoutine?.clientId)
+
   return (
     <div className="space-y-6">
       <Toaster position="top-right" />
@@ -1155,21 +1201,99 @@ export default function Routines() {
         <div>
           <h1 className="text-xl font-semibold text-text-primary">Rutinas de Entrenamiento</h1>
           <p className="text-sm text-text-secondary mt-1">
-            {routines.length} rutinas • {routines.filter(r => r.status === 'active').length} activas
+            {tab === 'biblioteca'
+              ? `${plantillas.length} plantilla${plantillas.length !== 1 ? 's' : ''} en la biblioteca`
+              : `${delSocio.length} rutinas • ${delSocio.filter(r => r.status === 'active').length} activas`}
           </p>
         </div>
         <button
-          onClick={() => openRoutineModal()}
+          onClick={() => (tab === 'biblioteca' ? setShowPlantillaModal(true) : openRoutineModal())}
           className="btn-primary flex items-center gap-2"
         >
           <PlusIcon className="h-4 w-4" />
-          Nueva Rutina
+          {tab === 'biblioteca' ? 'Nueva plantilla' : 'Nueva Rutina'}
         </button>
       </div>
 
+      {/* Pestañas + filtro de categoría de la biblioteca */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" className="inline-flex rounded-xl bg-bg-surface p-1">
+          {[['socios', 'De socios'], ['biblioteca', 'Biblioteca']].map(([id, nombre]) => (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-colors ${
+                tab === id ? 'bg-bg-secondary text-brand' : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              {nombre}
+            </button>
+          ))}
+        </div>
+        {tab === 'biblioteca' && (
+          <div className="flex flex-wrap gap-2">
+            {['', ...CATEGORIAS].map((c) => (
+              <button
+                key={c || 'todas'}
+                onClick={() => setCategoriaFiltro(c)}
+                className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                  categoriaFiltro === c ? 'bg-text-primary text-white' : 'bg-bg-surface text-text-secondary hover:bg-bg-surface-hover'
+                }`}
+              >
+                {c || 'Todas'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {tab === 'biblioteca' && (
+        <div className="card border-0 shadow-none overflow-x-auto">
+          {plantillasLoading ? (
+            <div className="flex h-40 items-center justify-center">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand border-t-transparent" />
+            </div>
+          ) : (
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead>
+                <tr className="text-xs text-text-tertiary">
+                  <th className="px-3 py-3 font-medium">Nombre</th>
+                  <th className="px-3 py-3 font-medium">Trabaja</th>
+                  <th className="px-3 py-3 font-medium">Estaciones</th>
+                  <th className="px-3 py-3 font-medium">Asignada</th>
+                  <th className="px-3 py-3 font-medium">Última vez</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plantillas
+                  .filter((p) => !categoriaFiltro || p.categoria === categoriaFiltro)
+                  .map((p) => (
+                    <tr
+                      key={p.id}
+                      onClick={() => fetchRoutineDetail(p.id)}
+                      className="cursor-pointer border-t border-border-default transition-colors hover:bg-bg-surface"
+                    >
+                      <td className="px-3 py-4 font-semibold text-text-primary">{p.titulo}</td>
+                      <td className="px-3 py-4 text-text-secondary">{p.categoria}</td>
+                      <td className="max-w-[360px] truncate px-3 py-4 text-text-secondary">{p.estaciones || 'Sin ejercicios todavía'}</td>
+                      <td className="px-3 py-4 text-text-primary">{p.veces} {p.veces === 1 ? 'vez' : 'veces'}</td>
+                      <td className="px-3 py-4 text-text-secondary">{diasDesde(p.ultima_vez)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+          {!plantillasLoading && plantillas.length === 0 && (
+            <p className="py-10 text-center text-sm text-text-tertiary">Todavía no hay plantillas. Armá la primera con “Nueva plantilla”.</p>
+          )}
+        </div>
+      )}
+
       <div className="flex gap-6">
         {/* Routines List */}
-        <div className="w-full space-y-4">
+        <div className={`w-full space-y-4 ${tab === 'biblioteca' ? 'hidden' : ''}`}>
           {/* Filters */}
           <div className="flex flex-col gap-3">
             <div className="relative">
@@ -1256,11 +1380,13 @@ export default function Routines() {
         */}
         <Sidecart
           isOpen={Boolean(selectedRoutine)}
-          onClose={() => setSelectedRoutine(null)}
+          onClose={() => { setSelectedRoutine(null); if (tab === 'biblioteca') cargarPlantillas() }}
           title={selectedRoutine?.title ?? ''}
           subtitle={
             selectedRoutine
-              ? `${selectedRoutine.users?.firstName ?? ''} ${selectedRoutine.users?.lastName ?? ''}`.trim() || undefined
+              ? (selectedRoutine.isTemplate && !selectedRoutine.clientId
+                  ? `Plantilla · ${selectedRoutine.categoria}`
+                  : `${selectedRoutine.users?.firstName ?? ''} ${selectedRoutine.users?.lastName ?? ''}`.trim() || undefined)
               : undefined
           }
           size="lg"
@@ -1278,19 +1404,25 @@ export default function Routines() {
                     lo que ese encabezado no cubre: estado, vigencia y las acciones. */}
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-2">
-                    {getStatusBadge(selectedRoutine.status)}
-                    <span className="text-xs text-text-tertiary">
-                      {formatDate(selectedRoutine.validFrom)} - {formatDate(selectedRoutine.validUntil)}
-                    </span>
+                    {esPlantilla ? (
+                      <span className="text-xs text-text-tertiary">Una sesión: la clase de un día. Se asigna desde Hoy o desde la ficha del socio.</span>
+                    ) : (
+                      <>
+                        {getStatusBadge(selectedRoutine.status)}
+                        <span className="text-xs text-text-tertiary">
+                          {formatDate(selectedRoutine.validFrom)} - {formatDate(selectedRoutine.validUntil)}
+                        </span>
+                      </>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
-                    <button
+                    {!esPlantilla && <button
                       onClick={() => openRoutineModal(selectedRoutine)}
                       className="p-2 text-text-tertiary hover:text-brand hover:bg-brand/10 rounded transition-colors"
                       title="Editar rutina"
                     >
                       <PencilIcon className="h-4 w-4" />
-                    </button>
+                    </button>}
                     <button
                       onClick={() => deleteRoutine(selectedRoutine.id)}
                       className="p-2 text-text-tertiary hover:text-error hover:bg-error/10 rounded transition-colors"
@@ -1307,7 +1439,7 @@ export default function Routines() {
 
                 {/* Vigencia: el vencimiento se mueve acá, sin regenerar. Sirve para escalonar
                     los vencimientos de rutinas que se generaron todas juntas. */}
-                <div className="rounded-lg border border-border-default p-3 space-y-2">
+                {!esPlantilla && <div className="rounded-lg border border-border-default p-3 space-y-2">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-sm font-medium text-text-primary">Vence</span>
                     <input
@@ -1359,7 +1491,7 @@ export default function Routines() {
                       </button>
                     )}
                   </div>
-                </div>
+                </div>}
 
                 {/* Sessions */}
                 <div className="border-t border-border-default pt-4">
@@ -1396,7 +1528,7 @@ export default function Routines() {
                         avanzar); pasado ese umbral el propio candado del servicio la trata como
                         colgada y deja re-generar.
                       */}
-                      <button
+                      {!esPlantilla && <button
                         onClick={abrirVistaPrevia}
                         disabled={vistaPrevia?.cargando || !(selectedRoutine.routineSessions || []).length}
                         className="btn-secondary text-sm py-1.5 px-3 flex items-center gap-1 disabled:opacity-50"
@@ -1404,8 +1536,8 @@ export default function Routines() {
                       >
                         <EyeIcon className="h-3.5 w-3.5" />
                         Vista previa
-                      </button>
-                      <button
+                      </button>}
+                      {!esPlantilla && <button
                         onClick={handleGenerateSessions}
                         disabled={generating || (selectedRoutine.generationStatus === 'generating' && !generacionColgada(selectedRoutine))}
                         className="btn-secondary text-sm py-1.5 px-3 flex items-center gap-1 text-blue-600 border-blue-200 hover:bg-blue-50 disabled:opacity-50"
@@ -1433,14 +1565,14 @@ export default function Routines() {
                               : selectedRoutine.generationStatus === 'completed' ? 'Regenerar' : `Generar ${selectedRoutine.totalSessions || SESIONES_POR_DEFECTO} sesiones`}
                           </>
                         )}
-                      </button>
-                      <button
+                      </button>}
+                      {!esPlantilla && <button
                         onClick={() => openSessionModal(selectedRoutine.id)}
                         className="btn-secondary text-sm py-1.5 px-3 flex items-center gap-1"
                       >
                         <PlusIcon className="h-3.5 w-3.5" />
                         Agregar Sesión
-                      </button>
+                      </button>}
                     </div>
                   </div>
 
@@ -1828,6 +1960,47 @@ export default function Routines() {
             />
           )
         })()}
+      </Sidecart>
+
+      {/* Nueva plantilla de la biblioteca */}
+      <Sidecart
+        isOpen={showPlantillaModal}
+        onClose={() => setShowPlantillaModal(false)}
+        title="Nueva plantilla"
+        subtitle="La clase de un día, sin socio"
+        size="sm"
+        zIndex={60}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button onClick={() => setShowPlantillaModal(false)} className="btn-secondary">Cancelar</button>
+            <button onClick={crearPlantilla} disabled={saving || !plantillaForm.titulo.trim()} className="btn-primary disabled:opacity-50">
+              Crear y cargar ejercicios
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="form-label">Nombre</label>
+            <input
+              className="form-input"
+              placeholder="Ej: Empuje"
+              value={plantillaForm.titulo}
+              onChange={(e) => setPlantillaForm((f) => ({ ...f, titulo: e.target.value }))}
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="form-label">Qué trabaja</label>
+            <select
+              className="form-select"
+              value={plantillaForm.categoria}
+              onChange={(e) => setPlantillaForm((f) => ({ ...f, categoria: e.target.value }))}
+            >
+              {CATEGORIAS.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+        </div>
       </Sidecart>
 
       {/* Routine Modal */}

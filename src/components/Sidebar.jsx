@@ -39,7 +39,7 @@ const FITNESS_ALLOWED_EMAILS = ['mateoaldao@gmail.com', 'lucas@tecnofit.test', '
 
 // Sin subtítulo a propósito: es la portada, no una categoría.
 const hoyNav = [
-  { name: 'Hoy', href: '/hoy', icon: HomeIcon, roles: ['super_admin', 'admin', 'front_desk'] },
+  { name: 'Hoy', href: '/hoy', icon: HomeIcon, roles: ['super_admin', 'admin', 'front_desk', 'coach'] },
 ]
 
 // El orden es el del embudo (Mateo, 2026-09-10), no el histórico: primero el prospecto

@@ -20,6 +20,8 @@ import hoyService from '../services/hoyService'
 import cajaService from '../services/cajaService'
 import QueueMonitor from './QueueMonitor'
 import Sidecart from './Sidecart'
+import ParaHoy from './ParaHoy'
+import bibliotecaService from '../services/bibliotecaService'
 
 // La portada del día a día del gimnasio — lo primero que ve el dueño/staff al entrar.
 //
@@ -157,6 +159,7 @@ function chipRutina(r) {
   }
   if (r.motivo === 'terminada') return { label: 'Terminada', tone: 'error' }
   if (r.motivo === 'vacia') return { label: 'Sin sesiones', tone: 'error' }
+  if (r.motivo === 'sin_rutina') return { label: 'Sin rutina', tone: 'neutral' }
   return { label: r.sesiones_restantes === 1 ? 'Queda 1' : `Quedan ${r.sesiones_restantes}`, tone: 'warning' }
 }
 
@@ -328,6 +331,10 @@ export default function Hoy({ userRole }) {
   // Mismo patrón de roles que el Sidebar (Accesos/Horas/Sedes): faltantes de caja es
   // información sensible del mostrador, no algo que un front_desk necesita ver de otro turno.
   const puedeVerFaltantes = userRole === 'admin' || userRole === 'super_admin'
+  // El coach ve Hoy sólo para armarle la clase del día a quien no tiene rutina (decisión de Mateo,
+  // 2026-12-02): rutinas por terminar, la sala y las clases de prueba. Nada de caja, leads,
+  // membresías, riesgo ni asistidos.
+  const esCoach = userRole === 'coach'
 
   const [resumen, setResumen] = useState(null)
   const [resumenLoading, setResumenLoading] = useState(true)
@@ -360,6 +367,8 @@ export default function Hoy({ userRole }) {
   const [rutinas, setRutinas] = useState([])
   const [rutinasLoading, setRutinasLoading] = useState(true)
   const [rutinasError, setRutinasError] = useState(null)
+  // Qué rutina de biblioteca tiene hoy cada socio de la alerta (user_id -> asignación)
+  const [bibliotecaHoy, setBibliotecaHoy] = useState({})
 
   const [activeSidecart, setActiveSidecart] = useState(null) // 'membresias' | 'leads' | 'riesgo' | 'faltantes' | 'rutinas' | null
 
@@ -441,25 +450,43 @@ export default function Hoy({ userRole }) {
       .finally(() => setFaltantesLoading(false))
   }, [sedeId, puedeVerFaltantes])
 
+  // Después de asignar/deshacer sólo se recarga "qué tiene hoy", sin el spinner de toda la lista
+  // (si no, la fila —y su aviso de Deshacer— se desmontaría).
+  const refrescarBiblioteca = useCallback(() => {
+    bibliotecaService
+      .hoy((rutinas || []).map((r) => r.user_id))
+      .then((h) => setBibliotecaHoy(Object.fromEntries(h.map((x) => [x.user_id, x]))))
+      .catch(() => {})
+  }, [rutinas])
+
   const fetchRutinas = useCallback(() => {
     setRutinasLoading(true)
     setRutinasError(null)
     hoyService
       .getRutinasPorTerminar({ sedeId })
-      .then(setRutinas)
+      .then((rows) => {
+        setRutinas(rows)
+        if (rows?.length) {
+          bibliotecaService
+            .hoy(rows.map((r) => r.user_id))
+            .then((h) => setBibliotecaHoy(Object.fromEntries(h.map((x) => [x.user_id, x]))))
+            .catch(() => setBibliotecaHoy({}))
+        }
+      })
       .catch(setRutinasError)
       .finally(() => setRutinasLoading(false))
   }, [sedeId])
 
   useEffect(() => {
     fetchRutinas()
+    fetchClases()
+    if (esCoach) return
     fetchResumen()
     fetchAsistidos()
-    fetchClases()
     fetchCaja()
     fetchRiesgoEnSala()
     fetchFaltantes()
-  }, [fetchRutinas, fetchResumen, fetchAsistidos, fetchClases, fetchCaja, fetchRiesgoEnSala, fetchFaltantes])
+  }, [esCoach, fetchRutinas, fetchResumen, fetchAsistidos, fetchClases, fetchCaja, fetchRiesgoEnSala, fetchFaltantes])
 
   const enRiesgoEnSala = useMemo(() => {
     if (enSala.length === 0 || riesgo.length === 0) return []
@@ -500,6 +527,8 @@ export default function Hoy({ userRole }) {
       <div>
         <h2 className="text-sm font-semibold text-text-primary mb-3">Alertas</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {!esCoach && (
+            <>
           <AlertCard
             tone="warning"
             icon={CalendarDaysIcon}
@@ -530,6 +559,8 @@ export default function Hoy({ userRole }) {
             description="Socios activos con baja frecuencia de asistencia (riesgo o alto riesgo de abandono)."
             onClick={() => openSidecart('riesgo', riesgoList)}
           />
+            </>
+          )}
           {rutinas !== null && (
             <AlertCard
               tone="warning"
@@ -538,7 +569,7 @@ export default function Hoy({ userRole }) {
               error={rutinasError}
               count={rutinas.length}
               title={(n) => `${n} rutina${n !== 1 ? 's' : ''} por terminar`}
-              description="Les quedan 2 sesiones o menos."
+              description="Les quedan 2 sesiones o menos, ya vencieron o todavía no tienen rutina."
               onClick={() => setActiveSidecart('rutinas')}
             />
           )}
@@ -602,15 +633,16 @@ export default function Hoy({ userRole }) {
 
       {/* 4. Caja — el mostrador. Recepción vive en esta pantalla; el módulo evita el viaje
           de ida y vuelta a /caja para cada operación. */}
-      <CajaModulo
+      {!esCoach && <CajaModulo
         turno={caja.turno}
         resumen={caja.resumen}
         loading={cajaLoading}
         error={cajaError}
         enRiesgoEnSala={enRiesgoEnSala}
-      />
+      />}
 
       {/* 5. Asistidos hoy — registro del día, no decisión: cierra la pantalla. */}
+      {!esCoach && (
       <SectionCard
         title="Asistidos hoy"
         subtitle="Ingresos confirmados en el kiosko"
@@ -639,6 +671,7 @@ export default function Hoy({ userRole }) {
           </Link>
         )}
       </SectionCard>
+      )}
 
       {/* Sidecart: membresías por vencer */}
       <Sidecart
@@ -787,24 +820,29 @@ export default function Hoy({ userRole }) {
                   key={r.user_id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => navigate(`/routines?rutina=${r.routine_id}`)}
-                  onKeyDown={(e) => e.key === 'Enter' && navigate(`/routines?rutina=${r.routine_id}`)}
-                  className="group card border-0 shadow-none cursor-pointer transition-colors hover:bg-bg-surface"
+                  onClick={() => r.routine_id && navigate(`/routines?rutina=${r.routine_id}`)}
+                  onKeyDown={(e) => e.key === 'Enter' && r.routine_id && navigate(`/routines?rutina=${r.routine_id}`)}
+                  className={`group card border-0 shadow-none transition-colors hover:bg-bg-surface ${r.routine_id ? 'cursor-pointer' : ''}`}
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 w-full sm:w-auto sm:flex-1">
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium text-text-primary truncate">{r.nombre || 'Socio'}</p>
                         <WhatsappLink phone={r.phone} />
                       </div>
                       <p className="text-xs text-text-tertiary mt-0.5 truncate">
-                        {r.sesiones_total > 0 ? `${r.routine_title} · ${r.sesiones_total} ${r.sesiones_total === 1 ? 'sesión' : 'sesiones'}` : r.routine_title}
+                        {bibliotecaHoy[r.user_id]
+                          ? `Hoy: ${bibliotecaHoy[r.user_id].categoria} · ${bibliotecaHoy[r.user_id].titulo}`
+                          : r.motivo === 'sin_rutina'
+                            ? 'Todavía no tiene ninguna rutina'
+                            : r.sesiones_total > 0 ? `${r.routine_title} · ${r.sesiones_total} ${r.sesiones_total === 1 ? 'sesión' : 'sesiones'}` : r.routine_title}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-xs font-medium px-2 py-1 rounded-full ${chip.tone === 'error' ? 'bg-error/10 text-error' : 'bg-warning/10 text-warning'}`}>
+                      <span className={`text-xs font-medium px-2 py-1 rounded-full ${chip.tone === 'error' ? 'bg-error/10 text-error' : chip.tone === 'neutral' ? 'bg-bg-surface text-text-secondary' : 'bg-warning/10 text-warning'}`}>
                         {chip.label}
                       </span>
+                      <ParaHoy userId={r.user_id} hoy={bibliotecaHoy[r.user_id]} onCambio={refrescarBiblioteca} />
                       <button
                         type="button"
                         onClick={(e) => {

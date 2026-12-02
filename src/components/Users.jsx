@@ -23,6 +23,7 @@ import { supabase } from '../lib/supabase'
 import cajaService from '../services/cajaService'
 import { formatARS } from '../lib/dinero'
 import RiesgoBadge from './RiesgoBadge'
+import LineaRutinas from './LineaRutinas'
 
 // Helper to format date without timezone issues
 // Parses YYYY-MM-DD string and formats as DD/MM/YYYY without timezone shift
@@ -981,6 +982,8 @@ const Users = () => {
 
             {/* Scrollable Content */}
             <div className="flex-1 overflow-y-auto p-6">
+              {/* Biblioteca de rutinas: qué entrena hoy, su rutina personalizada y la anterior */}
+              <LineaRutinas userId={selectedUser.id} />
 
               {/* User Info - Editable Fields */}
               <div className="space-y-4">
