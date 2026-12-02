@@ -118,6 +118,9 @@ function MainApp() {
     const role = userRole // 'super_admin', 'admin', 'front_desk', 'coach'
 
     // Fitness routes are restricted to specific emails
+    // Los coaches entran a Rutinas sin lista de emails (decisión de Mateo, 2026-12-02: la biblioteca
+    // es una herramienta de coach). Catálogo y Equipamiento siguen en la beta.
+    if (route === '/routines' && userRole === 'coach') return true
     if (['/routines', '/catalogo', '/equipamiento'].includes(route)) {
       return canSeeFitness
     }
@@ -318,7 +321,7 @@ function AuthenticatedShell({
               {canSeeFitness && (
                 <Route path="/catalogo" element={<Catalogo />} />
               )}
-              {canSeeFitness && (
+              {(canSeeFitness || userRole === 'coach') && (
                 <Route path="/routines" element={<Routines />} />
               )}
               {canSeeFitness && (
