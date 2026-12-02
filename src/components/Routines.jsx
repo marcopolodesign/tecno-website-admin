@@ -24,6 +24,7 @@ import * as Sentry from '@sentry/react'
 import routinesService from '../services/routinesService'
 import exercisesService from '../services/exercisesService'
 import { generateRoutineSessions } from '../services/routineGenerationService'
+import { SESIONES_POR_DEFECTO, SESIONES_MIN, SESIONES_MAX, frecuenciaSemanal, acotarSesiones, sugerirHasta, semanasPara, extender } from '../services/routineVigencia'
 import { supabase, toCamelCase } from '../lib/supabase'
 import {
   BLOQUE_SEG,
@@ -215,9 +216,12 @@ export default function Routines() {
     description: '',
     validFrom: new Date().toISOString().split('T')[0],
     validUntil: '',
+    totalSessions: SESIONES_POR_DEFECTO,
     goal: '',
     arquetipoId: ''
   })
+  // Si el coach tocó "hasta" a mano, dejamos de pisarlo con la sugerencia.
+  const [hastaManual, setHastaManual] = useState(false)
   const [arquetipos, setArquetipos] = useState([])
 
   // Las 4 categorías ya existen en el catálogo (exercises.segmento) — mismas opciones que usa
@@ -326,7 +330,7 @@ export default function Routines() {
       setLoading(true)
       const [routinesRes, usersRes, exercisesRes, categoriesRes, zonesRes, boxesRes] = await Promise.all([
         routinesService.getRoutines(),
-        supabase.from('users').select('id, first_name, last_name, email, training_goal').order('first_name'),
+        supabase.from('users').select('id, first_name, last_name, email, training_goal, weekly_frequency').order('first_name'),
         exercisesService.getExercises(),
         exercisesService.getCategories(),
         exercisesService.getBodyZones(),
@@ -425,8 +429,10 @@ export default function Routines() {
         description: routine.description || '',
         validFrom: routine.validFrom?.split('T')[0] || new Date().toISOString().split('T')[0],
         validUntil: routine.validUntil?.split('T')[0] || '',
+        totalSessions: routine.totalSessions || SESIONES_POR_DEFECTO,
         goal: routineUser?.trainingGoal || routine.goal || ''
       })
+      setHastaManual(true)
     } else {
       setEditingItem(null)
       setRoutineForm({
@@ -434,11 +440,28 @@ export default function Routines() {
         title: '',
         description: '',
         validFrom: new Date().toISOString().split('T')[0],
-        validUntil: '',
+        validUntil: sugerirHasta(new Date().toISOString().split('T')[0], SESIONES_POR_DEFECTO, null),
+        totalSessions: SESIONES_POR_DEFECTO,
         goal: ''
       })
+      setHastaManual(false)
     }
     setShowRoutineModal(true)
+  }
+
+  // Frecuencia semanal del socio (users.weekly_frequency); 3 si no la cargó.
+  const frecuenciaDe = (clientId) => frecuenciaSemanal(users.find((u) => u.id === clientId)?.weeklyFrequency)
+
+  // Cambió socio, fecha de inicio o cantidad de sesiones: si "hasta" no se tocó a mano, se
+  // recalcula = desde + semanas necesarias. Siempre editable.
+  const cambiarVigencia = (patch) => {
+    setRoutineForm((f) => {
+      const n = { ...f, ...patch }
+      if (!hastaManual && !('validUntil' in patch)) {
+        n.validUntil = sugerirHasta(n.validFrom, n.totalSessions, frecuenciaDe(n.clientId))
+      }
+      return n
+    })
   }
 
   const saveRoutine = async (e) => {
@@ -451,10 +474,15 @@ export default function Routines() {
     try {
       setSaving(true)
       if (editingItem) {
-        await routinesService.updateRoutine(editingItem.id, routineForm)
+        const total = acotarSesiones(routineForm.totalSessions)
+        await routinesService.updateRoutine(editingItem.id, {
+          ...routineForm,
+          totalSessions: total,
+          estimatedWeeks: semanasPara(total, frecuenciaDe(routineForm.clientId)),
+        })
         toast.success('Rutina actualizada', toastOptions)
       } else {
-        const { data } = await routinesService.createRoutine(routineForm)
+        const { data } = await routinesService.createRoutine({ ...routineForm, weeklyFrequency: frecuenciaDe(routineForm.clientId) })
         // Partir del arquetipo es copiar sus sesiones escritas a mano: quedan como manuales, así
         // que el coach las ajusta y el motor completa el resto desde ahí.
         if (routineForm.arquetipoId) {
@@ -858,7 +886,7 @@ export default function Routines() {
 
   // Una semana de la rutina: sus sesiones repartidas en los días de vigencia. Sin fechas, 5.
   const sesionesPorSemana = (routine) => {
-    const total = routine?.totalSessions || 30
+    const total = routine?.totalSessions || SESIONES_POR_DEFECTO
     const desde = routine?.validFrom ? new Date(routine.validFrom) : null
     const hasta = routine?.validUntil ? new Date(routine.validUntil) : null
     const dias = desde && hasta ? Math.round((hasta - desde) / 86400000) + 1 : null
@@ -903,6 +931,32 @@ export default function Routines() {
     }
   }
 
+  // Sesiones que faltan para llegar a total_sessions. Sólo cuenta si la rutina ya tiene sesiones.
+  const faltantesPorAgregar = (routine) => {
+    const hay = (routine?.routineSessions || []).length
+    if (!hay) return 0
+    return Math.max(0, (routine.totalSessions || SESIONES_POR_DEFECTO) - hay)
+  }
+
+  // Extender sin regenerar: agrega las sesiones que faltan hasta total_sessions y no toca las existentes.
+  const handleAgregarFaltantes = async () => {
+    if (!selectedRoutine) return
+    const faltan = faltantesPorAgregar(selectedRoutine)
+    if (!confirm(`Se van a agregar ${faltan} sesiones al final, con el mismo criterio del motor. Las que ya hay no se tocan.\n\n¿Continuar?`)) return
+    try {
+      setGenerating(true)
+      const { generadas } = await generateRoutineSessions(selectedRoutine.id, { soloFaltantes: true })
+      toast.success(`${generadas} sesiones agregadas`, toastOptions)
+      fetchRoutineDetail(selectedRoutine.id)
+      fetchData()
+    } catch (error) {
+      Sentry.captureException(error, { extra: { context: 'Error adding missing sessions' } })
+      toast.error(error?.message || 'Error al agregar sesiones', toastOptions)
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   const handleGenerateSessions = async () => {
     if (!selectedRoutine) return
     // The engine builds from whatever the coach wrote by hand; it only needs one to start.
@@ -912,7 +966,7 @@ export default function Routines() {
       toast.error('Cargá la Sesión 1 antes de generar — con una alcanza, el motor construye a partir de las que armás vos', toastOptions)
       return
     }
-    if (!confirm('El motor va a completar el mes usando las sesiones que cargaste a mano como base.\n\nCada sesión generada rota el ejercicio de cada estación por otro del mismo patrón de movimiento, que la estación pueda correr y que el socio pueda hacer.\n\nLo que ya estaba generado se reemplaza; lo que cargaste a mano no se toca.\n\n¿Continuar?')) return
+    if (!confirm(`El motor va a completar las ${selectedRoutine.totalSessions || SESIONES_POR_DEFECTO} sesiones de la rutina usando las que cargaste a mano como base.\n\nCada sesión generada rota el ejercicio de cada estación por otro del mismo patrón de movimiento, que la estación pueda correr y que el socio pueda hacer.\n\nLo que ya estaba generado se reemplaza; lo que cargaste a mano no se toca.\n\n¿Continuar?`)) return
     try {
       setGenerating(true)
       const { generadas } = await generateRoutineSessions(selectedRoutine.id)
@@ -1003,11 +1057,58 @@ export default function Routines() {
 
   const formatDate = (dateStr) => {
     if (!dateStr) return '-'
-    return new Date(dateStr).toLocaleDateString('es-AR', {
+    // 'YYYY-MM-DD' se lee en hora local (new Date() lo toma como UTC y en Argentina muestra el día anterior).
+    const soloFecha = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    const fecha = soloFecha ? new Date(...dateStr.split('-').map((n, i) => (i === 1 ? n - 1 : +n))) : new Date(dateStr)
+    return fecha.toLocaleDateString('es-AR', {
       day: '2-digit',
       month: 'short',
       year: 'numeric'
     })
+  }
+
+  // Días que le quedan a la vigencia (negativo = vencida). Fechas 'YYYY-MM-DD' en hora local.
+  const diasParaVencer = (routine) => {
+    if (!routine?.validUntil) return null
+    const [y, m, d] = String(routine.validUntil).slice(0, 10).split('-').map(Number)
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0)
+    return Math.round((new Date(y, m - 1, d) - hoy) / 86400000)
+  }
+  const vencimientoClase = (routine) => {
+    const dias = diasParaVencer(routine)
+    if (routine?.status !== 'active' || dias == null) return ''
+    if (dias < 0) return 'text-red-600 font-medium'
+    if (dias <= 7) return 'text-amber-600 font-medium'
+    return ''
+  }
+
+  // Vigencia de la rutina abierta: mover el vencimiento (o sumar semanas) sin regenerar nada.
+  // Sumar semanas también sube total_sessions a la frecuencia del socio; las sesiones nuevas se
+  // agregan aparte, con "Agregar N sesiones", y las que ya existen no se tocan.
+  const [guardandoVigencia, setGuardandoVigencia] = useState(false)
+  const guardarVigencia = async (cambios) => {
+    if (!selectedRoutine) return
+    try {
+      setGuardandoVigencia(true)
+      const total = acotarSesiones(cambios.totalSessions ?? selectedRoutine.totalSessions)
+      const { data } = await routinesService.updateRoutine(selectedRoutine.id, {
+        validUntil: cambios.validUntil ?? selectedRoutine.validUntil?.split('T')[0],
+        totalSessions: total,
+        estimatedWeeks: semanasPara(total, frecuenciaDe(selectedRoutine.clientId)),
+      })
+      setSelectedRoutine((prev) => (prev && prev.id === selectedRoutine.id ? { ...prev, ...data } : prev))
+      setRoutines((prev) => prev.map((r) => (r.id === selectedRoutine.id ? { ...r, ...data } : r)))
+      toast.success('Vigencia actualizada', toastOptions)
+    } catch (error) {
+      Sentry.captureException(error, { extra: { context: 'Error updating routine validity' } })
+      toast.error(error?.message || 'No se pudo actualizar la vigencia', toastOptions)
+    } finally {
+      setGuardandoVigencia(false)
+    }
+  }
+  const extenderSemanas = (semanas) => {
+    const hasta = selectedRoutine.validUntil?.split('T')[0] || selectedRoutine.validFrom?.split('T')[0]
+    guardarVigencia(extender({ validUntil: hasta, totalSessions: selectedRoutine.totalSessions }, semanas, frecuenciaDe(selectedRoutine.clientId)))
   }
 
   const getGoalLabel = (goal) => {
@@ -1032,7 +1133,8 @@ export default function Routines() {
     setRoutineForm({ 
       ...routineForm, 
       clientId, 
-      goal: clientGoal 
+      goal: clientGoal,
+      ...(hastaManual ? {} : { validUntil: sugerirHasta(routineForm.validFrom, routineForm.totalSessions, frecuenciaDe(clientId)) })
     })
   }
 
@@ -1122,7 +1224,10 @@ export default function Routines() {
                   </span>
                   <span className="flex items-center gap-1">
                     <ClipboardDocumentListIcon className="h-3.5 w-3.5" />
-                    {routine.routineSessions?.length || 0} sesiones
+                    {routine.routineSessions?.length || 0} / {routine.totalSessions || SESIONES_POR_DEFECTO} sesiones
+                  </span>
+                  <span className={`flex items-center gap-1 ${vencimientoClase(routine)}`}>
+                    Vence {formatDate(routine.validUntil)}
                   </span>
                 </div>
               </div>
@@ -1200,6 +1305,62 @@ export default function Routines() {
                   <p className="text-sm text-text-secondary">{selectedRoutine.description}</p>
                 )}
 
+                {/* Vigencia: el vencimiento se mueve acá, sin regenerar. Sirve para escalonar
+                    los vencimientos de rutinas que se generaron todas juntas. */}
+                <div className="rounded-lg border border-border-default p-3 space-y-2">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-sm font-medium text-text-primary">Vence</span>
+                    <input
+                      type="date"
+                      key={selectedRoutine.validUntil}
+                      defaultValue={selectedRoutine.validUntil?.split('T')[0] || ''}
+                      disabled={guardandoVigencia}
+                      onBlur={(e) => {
+                        const v = e.target.value
+                        if (v && v !== selectedRoutine.validUntil?.split('T')[0]) guardarVigencia({ validUntil: v })
+                      }}
+                      className="form-input w-auto py-1 text-sm"
+                      aria-label="Vencimiento de la rutina"
+                    />
+                    <span className={`text-xs ${vencimientoClase(selectedRoutine) || 'text-text-tertiary'}`}>
+                      {(() => {
+                        const d = diasParaVencer(selectedRoutine)
+                        if (d == null) return ''
+                        return d < 0 ? `venció hace ${-d} días` : d === 0 ? 'vence hoy' : `faltan ${d} días`
+                      })()}
+                    </span>
+                    <div className="flex items-center gap-1 ml-auto">
+                      {[1, 2, 4].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          disabled={guardandoVigencia}
+                          onClick={() => extenderSemanas(w)}
+                          className="btn-secondary text-xs py-1 px-2 disabled:opacity-50"
+                          title={`Mueve el vencimiento ${w} semana${w > 1 ? 's' : ''} y suma las sesiones que entran a ${frecuenciaDe(selectedRoutine.clientId)} por semana`}
+                        >
+                          +{w} sem
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-text-secondary">
+                    <span>
+                      {(selectedRoutine.routineSessions || []).length} de {selectedRoutine.totalSessions || SESIONES_POR_DEFECTO} sesiones armadas
+                    </span>
+                    {faltantesPorAgregar(selectedRoutine) > 0 && selectedRoutine.generationStatus !== 'generating' && (
+                      <button
+                        type="button"
+                        onClick={handleAgregarFaltantes}
+                        disabled={generating}
+                        className="btn-secondary text-xs py-1 px-2 text-blue-600 border-blue-200 disabled:opacity-50"
+                      >
+                        Agregar {faltantesPorAgregar(selectedRoutine)} sesiones
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Sessions */}
                 <div className="border-t border-border-default pt-4">
                   <div className="flex items-center justify-between mb-4">
@@ -1251,7 +1412,7 @@ export default function Routines() {
                         title={
                           selectedRoutine.generationStatus === 'generating' && !generacionColgada(selectedRoutine)
                             ? 'Ya se está generando — esperá a que termine'
-                            : 'Completa el resto del mes a partir de las sesiones que cargaste a mano'
+                            : 'Completa las sesiones de la rutina a partir de las que cargaste a mano'
                         }
                       >
                         {generating ? (
@@ -1269,7 +1430,7 @@ export default function Routines() {
                             <PlayIcon className="h-3.5 w-3.5" />
                             {selectedRoutine.generationStatus === 'generating'
                               ? 'Reintentar (colgada)'
-                              : selectedRoutine.generationStatus === 'completed' ? 'Regenerar' : 'Generar Sesiones'}
+                              : selectedRoutine.generationStatus === 'completed' ? 'Regenerar' : `Generar ${selectedRoutine.totalSessions || SESIONES_POR_DEFECTO} sesiones`}
                           </>
                         )}
                       </button>
@@ -1593,7 +1754,7 @@ export default function Routines() {
                         marca aparte. */}
                     {selectedRoutine.generationStatus === 'generating' && !generacionColgada(selectedRoutine) && (() => {
                       const presentes = new Set((selectedRoutine.routineSessions ?? []).map((s) => s.sessionNumber))
-                      const total = selectedRoutine.totalSessions || 30
+                      const total = selectedRoutine.totalSessions || SESIONES_POR_DEFECTO
                       const enVuelo = (selectedRoutine.generationProgress || 0) + 1
                       const faltantes = []
                       for (let n = 1; n <= total; n++) {
@@ -1769,24 +1930,54 @@ export default function Routines() {
                   />
                 </div>
 
+                <div>
+                  <label className="form-label">Cantidad de sesiones</label>
+                  <input
+                    type="number"
+                    min={SESIONES_MIN}
+                    max={SESIONES_MAX}
+                    value={routineForm.totalSessions}
+                    onChange={(e) => cambiarVigencia({ totalSessions: e.target.value === '' ? '' : parseInt(e.target.value) })}
+                    onBlur={() => cambiarVigencia({ totalSessions: acotarSesiones(routineForm.totalSessions) })}
+                    className="form-input"
+                  />
+                  <p className="text-xs text-text-tertiary mt-1">
+                    Entre {SESIONES_MIN} y {SESIONES_MAX}. Con {frecuenciaDe(routineForm.clientId)} sesiones por semana
+                    ({users.find((u) => u.id === routineForm.clientId)?.weeklyFrequency ? 'la frecuencia del socio' : 'sin frecuencia cargada, se asume 3'})
+                    son {semanasPara(routineForm.totalSessions, frecuenciaDe(routineForm.clientId))} semanas.
+                  </p>
+                </div>
+
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <label className="form-label">Fecha Inicio</label>
+                    <label className="form-label">Vigencia desde</label>
                     <input
                       type="date"
                       value={routineForm.validFrom}
-                      onChange={(e) => setRoutineForm({ ...routineForm, validFrom: e.target.value })}
+                      onChange={(e) => cambiarVigencia({ validFrom: e.target.value })}
                       className="form-input"
                     />
                   </div>
                   <div>
-                    <label className="form-label">Fecha Fin</label>
+                    <label className="form-label">Vigencia hasta</label>
                     <input
                       type="date"
                       value={routineForm.validUntil}
-                      onChange={(e) => setRoutineForm({ ...routineForm, validUntil: e.target.value })}
+                      onChange={(e) => { setHastaManual(true); cambiarVigencia({ validUntil: e.target.value }) }}
                       className="form-input"
                     />
+                    {hastaManual && (
+                      <button
+                        type="button"
+                        className="text-xs text-blue-600 mt-1"
+                        onClick={() => {
+                          setHastaManual(false)
+                          cambiarVigencia({ validUntil: sugerirHasta(routineForm.validFrom, routineForm.totalSessions, frecuenciaDe(routineForm.clientId)) })
+                        }}
+                      >
+                        Usar la sugerida
+                      </button>
+                    )}
                   </div>
                 </div>
         </form>
@@ -2373,7 +2564,7 @@ export default function Routines() {
               className="btn-primary flex items-center gap-1.5 disabled:opacity-50"
             >
               <PlayIcon className="h-4 w-4" />
-              {selectedRoutine?.generationStatus === 'completed' ? 'Regenerar' : 'Generar Sesiones'}
+              {selectedRoutine?.generationStatus === 'completed' ? 'Regenerar' : `Generar ${selectedRoutine?.totalSessions || SESIONES_POR_DEFECTO} sesiones`}
             </button>
           </div>
         }

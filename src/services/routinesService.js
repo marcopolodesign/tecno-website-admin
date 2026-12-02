@@ -1,5 +1,6 @@
 import { acotarTiemposTabata } from '../lib/formatos'
 import { supabase, toCamelCase, toSnakeCase, getCurrentUser } from '../lib/supabase'
+import { acotarSesiones, sugerirHasta, semanasPara, SESIONES_POR_DEFECTO } from './routineVigencia'
 
 // Tabata: 6 rondas de 60 s (trabajo 30-40, descanso = 60 - trabajo). Otros formatos pasan igual.
 const tabataAcotado = (d) => acotarTiemposTabata(d.formato, d.trabajoSeg, d.descansoSeg, d.rondas)
@@ -165,17 +166,20 @@ export const routinesService = {
     try {
       const user = await getCurrentUser()
       
-      // Calculate default end date (30 days from start)
+      // Cantidad de sesiones y vigencia las elige el coach (default 30 sesiones). Si no manda
+      // "hasta", se sugiere desde + semanas necesarias a la frecuencia del socio (3/sem sin dato).
       const startDate = routineData.validFrom || new Date().toISOString().split('T')[0]
-      const defaultEndDate = new Date(startDate)
-      defaultEndDate.setDate(defaultEndDate.getDate() + 30)
-      
+      const totalSessions = acotarSesiones(routineData.totalSessions ?? SESIONES_POR_DEFECTO)
+      const freq = routineData.weeklyFrequency
+
       const insertData = {
         client_id: routineData.clientId,
         title: routineData.title,
         description: routineData.description || null,
         valid_from: startDate,
-        valid_until: routineData.validUntil || defaultEndDate.toISOString().split('T')[0],
+        valid_until: routineData.validUntil || sugerirHasta(startDate, totalSessions, freq),
+        total_sessions: totalSessions,
+        estimated_weeks: semanasPara(totalSessions, freq),
         goals: routineData.goal ? [routineData.goal] : null,
         status: 'active',
         created_by: user?.id,

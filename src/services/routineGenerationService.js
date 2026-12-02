@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase'
+import { numerosAGenerar, SESIONES_POR_DEFECTO } from './routineVigencia'
 
 /**
  * Genera el resto del mes a partir de las sesiones que el coach escribió a mano
@@ -25,7 +26,7 @@ import { supabase } from '../lib/supabase'
  * escondía adentro la verdadera multiplicación (ida-y-vuelta por ejercicio de la sesión): eso
  * quedó como SQL-contra-SQL dentro de la función, no como round-trips de red.
  */
-export const generateRoutineSessions = async (routineId) => {
+export const generateRoutineSessions = async (routineId, { soloFaltantes = false } = {}) => {
   const { data: routine, error: rError } = await supabase
     .from('training_routines')
     .select('*, users (id)')
@@ -33,7 +34,7 @@ export const generateRoutineSessions = async (routineId) => {
     .single()
   if (rError) throw rError
 
-  const totalSessions = routine.total_sessions || 30
+  const totalSessions = routine.total_sessions || SESIONES_POR_DEFECTO
 
   const { data: plantillas, error: pError } = await supabase
     .from('routine_sessions')
@@ -91,21 +92,29 @@ export const generateRoutineSessions = async (routineId) => {
   try {
     // Anything previously generated is replaced. Regenerating after fixing a station should not
     // leave the old month interleaved with the new one.
-    const { data: viejas } = await supabase
-      .from('routine_sessions')
-      .select('id')
-      .eq('routine_id', routineId)
-      .gt('session_number', aMano)
-    if (viejas?.length) {
-      await supabase.from('routine_sessions').delete().in('id', viejas.map((s) => s.id))
+    // Con soloFaltantes (extender la vigencia) NO se borra nada: se agregan las sesiones que
+    // faltan hasta total_sessions, a continuación de las que ya hay.
+    if (!soloFaltantes) {
+      const { data: viejas } = await supabase
+        .from('routine_sessions')
+        .select('id')
+        .eq('routine_id', routineId)
+        .gt('session_number', aMano)
+      if (viejas?.length) {
+        await supabase.from('routine_sessions').delete().in('id', viejas.map((s) => s.id))
+      }
     }
+    const existentes = soloFaltantes ? (plantillas || []).map((s) => s.session_number) : []
+    const aGenerar = numerosAGenerar(totalSessions, aMano, existentes)
 
     // What the last hand-written session used. Without this the first generated session is the
     // only one in the month that does not know what came the day before, and it can repeat it —
     // which is exactly what it did: session 5 finished with squats and session 6 opened with them.
-    const ultima = conEjercicios[conEjercicios.length - 1]
+    const ultima = soloFaltantes
+      ? (plantillas || [])[(plantillas || []).length - 1]
+      : conEjercicios[conEjercicios.length - 1]
     let anterior = (ultima.session_exercises || []).map((se) => se.exercise_id)
-    for (let n = aMano + 1; n <= totalSessions; n++) {
+    for (const n of aGenerar) {
       // Rotate through the hand-made sessions so the month keeps their variety instead of
       // orbiting one of them.
       const base = conEjercicios[(n - aMano - 1) % conEjercicios.length]
@@ -136,7 +145,7 @@ export const generateRoutineSessions = async (routineId) => {
       .update({ generation_status: 'completed' })
       .eq('id', routineId)
 
-    return { generadas: totalSessions - aMano, desde: conEjercicios.length }
+    return { generadas: aGenerar.length, desde: conEjercicios.length }
   } catch (error) {
     await supabase
       .from('training_routines')
