@@ -194,7 +194,7 @@ function BoxCard({ box, line, confirming, onFree, riesgo, onVerSocio, arrastre, 
 
 // Una línea. Los datos (boxes + quién confirma) los trae QueueMonitor para todas las líneas a la
 // vez: mover cruza líneas (A3 → B2) y el aviso en vivo es uno solo por sede.
-function LinePipeline({ line, boxes, confirming, onFreeBox, onSkipEntry, riesgoPorUsuario, onVerSocio, mover }) {
+function LinePipeline({ line, boxes, confirming, onFreeBox, onSkipEntry, onConfirmar, confirmando, riesgoPorUsuario, onVerSocio, mover }) {
   const ocupados = boxes.filter((b) => b.status === 'occupied').length
 
   return (
@@ -253,15 +253,25 @@ function LinePipeline({ line, boxes, confirming, onFreeBox, onSkipEntry, riesgoP
             />
             <span className="min-w-0">
               <strong className="text-text-primary">{nombreDe(confirming.users)}</strong>{' '}
-              debe confirmar su turno para entrar al box 1
+              le toca el box 1 · <CuentaConfirmar deadline={confirming.confirm_deadline} />
             </span>
           </button>
-          <button
-            onClick={() => onSkipEntry(confirming.id)}
-            className="text-xs text-text-tertiary hover:text-red-500 shrink-0"
-          >
-            Saltar
-          </button>
+          <span className="flex items-center gap-3 shrink-0">
+            <button
+              onClick={() => onSkipEntry(confirming.id)}
+              className="text-xs text-text-tertiary hover:text-red-500"
+            >
+              Saltar
+            </button>
+            <button
+              type="button"
+              onClick={() => onConfirmar(confirming)}
+              disabled={confirmando === confirming.id}
+              className="btn-primary text-xs py-1.5 px-3"
+            >
+              {confirmando === confirming.id ? 'Confirmando…' : 'Confirmar'}
+            </button>
+          </span>
         </div>
       )}
 
@@ -541,7 +551,22 @@ function AnotarSocioSidecart({ isOpen, onClose, sedeId, onAnotado }) {
 // La lista de espera de la sede: una sola para todas las líneas (2026-09-10). Nadie elige
 // línea — se entra a la que se libere primero, así que el orden de llegada es lo único que
 // importa y mostrarlo partido en dos columnas mentía sobre quién va antes.
-function ListaDeEspera({ entries, riesgoPorUsuario, onVerSocio, onAnotarSocio }) {
+// Cuenta regresiva de los 2 minutos para confirmar (la vence advance-queue-tick en el servidor).
+function CuentaConfirmar({ deadline }) {
+  const [, setT] = useState(0)
+  useEffect(() => {
+    const i = setInterval(() => setT((x) => x + 1), 1000)
+    return () => clearInterval(i)
+  }, [])
+  if (!deadline) return null
+  const seg = Math.max(0, Math.round((new Date(deadline).getTime() - Date.now()) / 1000))
+  return <span className="tabular-nums">{Math.floor(seg / 60)}:{String(seg % 60).padStart(2, '0')}</span>
+}
+
+// "Le toca" (Lucas, 2026-12-03): quien está confirmando sigue en la lista de espera, primero, con
+// su línea y los 2 minutos. Lo confirma él desde la app o el staff con este botón; recién ahí entra
+// al box 1 y arranca. Si nadie confirma, el servidor lo manda al final de la lista.
+function ListaDeEspera({ entries, riesgoPorUsuario, onVerSocio, onAnotarSocio, onConfirmar, confirmando }) {
   return (
     <div className="card space-y-3">
       <div className="flex items-center justify-between">
@@ -567,21 +592,44 @@ function ListaDeEspera({ entries, riesgoPorUsuario, onVerSocio, onAnotarSocio })
         <div className="space-y-1">
           {entries.map((entry, i) => {
             const riesgo = entry.users ? riesgoPorUsuario.get(entry.users.id) : null
+            const leToca = entry.status === 'confirming'
             return (
-              <button
+              <div
                 key={entry.id}
-                type="button"
-                onClick={() => entry.users && onVerSocio(entry.users.id)}
-                className="w-full flex items-center justify-between gap-3 text-sm px-3 py-2 rounded-md bg-bg-surface text-left transition-colors hover:brightness-[0.97]"
+                className={`w-full flex items-center justify-between gap-3 text-sm px-3 py-2 rounded-md ${
+                  leToca ? 'bg-amber-400/15' : 'bg-bg-surface'
+                }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => entry.users && onVerSocio(entry.users.id)}
+                  className="flex items-center gap-2.5 min-w-0 text-left hover:brightness-[0.97]"
+                >
                   <span className="text-text-tertiary text-xs w-4 shrink-0">{i + 1}</span>
                   <Avatar user={entry.users} size="sm" riesgo={riesgo?.risk_bucket} />
-                  <span className="text-text-primary truncate">{nombreDe(entry.users)}</span>
-                  {riesgo && <RiesgoBadge riesgo={riesgo.risk_bucket} dias={riesgo.days_since_last_visit} compact />}
-                </span>
-                <span className="text-text-tertiary text-xs shrink-0">{formatWait(entry.created_at)}</span>
-              </button>
+                  <span className="min-w-0">
+                    <span className="block text-text-primary truncate">{nombreDe(entry.users)}</span>
+                    {leToca && (
+                      <span className="block text-xs text-text-secondary">
+                        Le toca · {entry.production_lines?.name || 'Línea'} · <CuentaConfirmar deadline={entry.confirm_deadline} />
+                      </span>
+                    )}
+                  </span>
+                  {!leToca && riesgo && <RiesgoBadge riesgo={riesgo.risk_bucket} dias={riesgo.days_since_last_visit} compact />}
+                </button>
+                {leToca ? (
+                  <button
+                    type="button"
+                    onClick={() => onConfirmar(entry)}
+                    disabled={confirmando === entry.id}
+                    className="btn-primary text-xs py-1.5 px-3 shrink-0"
+                  >
+                    {confirmando === entry.id ? 'Confirmando…' : 'Confirmar'}
+                  </button>
+                ) : (
+                  <span className="text-text-tertiary text-xs shrink-0">{formatWait(entry.created_at)}</span>
+                )}
+              </div>
             )
           })}
         </div>
@@ -717,6 +765,7 @@ export default function QueueMonitor() {
   const [riesgo, setRiesgo] = useState([])
   const [socioAbierto, setSocioAbierto] = useState(null)
   const [anotarAbierto, setAnotarAbierto] = useState(false)
+  const [confirmando, setConfirmando] = useState(null)
 
   const fetchLines = useCallback(async () => {
     setLoading(true)
@@ -741,8 +790,9 @@ export default function QueueMonitor() {
 
   const fetchEspera = useCallback(async () => {
     try {
-      const { data } = await queueService.getWaitingForLocation(sedeId)
-      setEspera(data || [])
+      // Con quien está confirmando ("le toca") primero: sigue en la lista hasta que confirma.
+      const { data } = await queueService.getQueueForLocation(sedeId)
+      setEspera([...(data || [])].sort((a, b) => (a.status === 'confirming' ? 0 : 1) - (b.status === 'confirming' ? 0 : 1)))
     } catch (err) {
       console.error('Error fetching waiting list:', err)
     }
@@ -882,6 +932,20 @@ export default function QueueMonitor() {
     }
   }
 
+  const handleConfirmar = async (entry) => {
+    setConfirmando(entry.id)
+    try {
+      const r = await queueService.confirmarTurno(entry.id)
+      if (r.ok) toast.success(`${nombreDe(entry.users)} — entró al box 1`, toastOptions)
+      else toast.error(r.mensaje || 'No se pudo confirmar.', toastOptions)
+    } catch (err) {
+      toast.error(err.message || String(err), toastOptions)
+    } finally {
+      setConfirmando(null)
+      refreshSala()
+    }
+  }
+
   const handleSkipEntry = async (queueEntryId) => {
     try {
       await queueService.skipQueueEntry(queueEntryId)
@@ -951,6 +1015,8 @@ export default function QueueMonitor() {
                 mover={mover}
                 onFreeBox={handleFreeBox}
                 onSkipEntry={handleSkipEntry}
+                onConfirmar={handleConfirmar}
+                confirmando={confirmando}
                 riesgoPorUsuario={riesgoPorUsuario}
                 onVerSocio={setSocioAbierto}
               />
@@ -962,6 +1028,8 @@ export default function QueueMonitor() {
             riesgoPorUsuario={riesgoPorUsuario}
             onVerSocio={setSocioAbierto}
             onAnotarSocio={() => setAnotarAbierto(true)}
+            onConfirmar={handleConfirmar}
+            confirmando={confirmando}
           />
         </>
       )}

@@ -222,6 +222,16 @@ export const queueService = {
     }
   },
 
+  // El staff confirma el turno de quien está "confirmando" (Lucas, 2026-12-03): entra al box 1 y
+  // arranca, igual que si confirmara desde la app. RPC sala_confirmar_turno (sellers o coaches).
+  // Ver tecnofit-supabase/supabase/migrations/20261203120000_sala_confirmar_turno_staff.sql.
+  async confirmarTurno(entryId) {
+    const { data, error } = await supabase.rpc('sala_confirmar_turno', { p_entry_id: entryId })
+    if (error?.code === 'PGRST202') return { ok: false, motivo: 'no_rpc', mensaje: 'Confirmar todavía no está habilitado en esta base.' }
+    if (error) throw error
+    return data || { ok: false, mensaje: 'No se pudo confirmar.' }
+  },
+
   // Mover a un socio a otro box (2026-10-26). RPC transaccional sala_mover_socio (sólo staff):
   // suelta el origen sin terminar nada y lo hace arrancar el destino de cero. Rechaza destino
   // ocupado o reservado. Devuelve { ok, motivo, mensaje, desde, hacia }.
