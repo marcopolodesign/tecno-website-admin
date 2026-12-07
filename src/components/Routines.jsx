@@ -30,6 +30,7 @@ import {
   BLOQUE_SEG,
   CUPO_POR_FORMATO,
   REPS_POR_FORMATO,
+  TABATA_PRESETS,
   MINUTO_SEG,
   comoTexto,
   duracionEstacionSeg,
@@ -43,6 +44,17 @@ import {
   resumenDelMinuto,
 } from '../lib/formatos'
 import toast, { Toaster } from 'react-hot-toast'
+
+// Estación nueva (Mateo, 2026-12-07): Tabata 6 × 40/20, como la prueba de sala que salió bien.
+// Va con 3 ejercicios (2 rondas cada uno); el encabezado de la estación muestra "N/3".
+const ESTACION_POR_DEFECTO = {
+  formato: 'Tabata',
+  rondas: TABATA_PRESETS.normal.rondas,
+  trabajoSeg: TABATA_PRESETS.normal.trabajoSeg,
+  descansoSeg: TABATA_PRESETS.normal.descansoSeg,
+  ejerciciosPorMinuto: null,
+}
+const EJERCICIOS_POR_TABATA = CUPO_POR_FORMATO.Tabata
 import { toastOptions } from '../lib/themeStyles'
 import SelectorEjercicio from './SelectorEjercicio'
 import SelectorFormato from './SelectorFormato'
@@ -260,17 +272,13 @@ export default function Routines() {
   })
 
   // La modalidad es de la ESTACIÓN, no de cada ejercicio — un solo control arriba de todo del
-  // panel, no uno por fila. El default siempre ocupa el bloque entero (AMRAP, 360s = 6:00),
+  // panel, no uno por fila. El default es el de la prueba de sala que salió bien (Mateo,
+  // 2026-12-07): Tabata 6 × 40/20 con 3 ejercicios con video. Editable: Lucas puede cambiarlo.
+  // Ocupa el bloque entero (6 rondas de 1 min = 6:00),
   // nunca más que eso: se recalcula desde los ejercicios ya cargados de la estación al abrir el
   // panel (openExerciseModal), y se sincroniza a todas las filas de la estación al guardar
   // cualquiera de ellas (saveExerciseToSession).
-  const [estacionFormato, setEstacionFormato] = useState({
-    formato: 'AMRAP',
-    rondas: 1,
-    trabajoSeg: 360,
-    descansoSeg: 0,
-    ejerciciosPorMinuto: null
-  })
+  const [estacionFormato, setEstacionFormato] = useState(ESTACION_POR_DEFECTO)
   // La estación que se está viendo/editando en su propio panel (drag para reordenar, cambiar y
   // borrar ejercicios) — distinto del panel de arriba, que es para cargar un ejercicio nuevo.
   const [estacionAbierta, setEstacionAbierta] = useState(null)
@@ -673,7 +681,7 @@ export default function Routines() {
           // vuelve a escribirse entero en cada guardado (ver saveExerciseToSession/estacionFormato).
           ejerciciosPorMinuto: filasDeLaEstacion[0].ejerciciosPorMinuto ?? null
         }
-      : { formato: 'AMRAP', rondas: 1, trabajoSeg: BLOQUE_SEG, descansoSeg: 0, ejerciciosPorMinuto: null }
+      : ESTACION_POR_DEFECTO
     setEstacionFormato(formatoDeLaEstacion)
 
     if (sessionExercise) {
@@ -751,7 +759,7 @@ export default function Routines() {
     // openExerciseModal) — cada ejercicio guarda lo que el coach haya dejado en setsReps, igual
     // que Series/A completar. EMOM también queda afuera de esto: cada fila tiene su propia
     // prescripción (ver más abajo).
-    const repsDelFormato = estacionFormato.formato === 'Tabata' ? REPS_POR_FORMATO.Tabata : null
+    const repsDelFormato = estacionFormato.formato === 'Tabata' && !exerciseForm.isCooldown ? REPS_POR_FORMATO.Tabata : null
 
     // La prescripción de la fila para EMOM: en reps o en segundos, nunca las dos. setsReps se
     // deriva con prescripcionTexto — el mismo contrato que ya leen la TV, la app y las listas
@@ -1716,7 +1724,16 @@ export default function Routines() {
                                     <div className="bg-brand/10 px-2 py-1.5 border-b border-border-default">
                                       <div className="flex items-center justify-center gap-1.5">
                                         <span className="text-xs font-semibold text-brand">Estación {boxNum}</span>
-                                        <span className="text-xs text-text-tertiary">({boxExercises.length})</span>
+                                        {primera?.formato === 'Tabata' ? (
+                                          <span
+                                            className={`text-xs tabular-nums ${boxExercises.length === EJERCICIOS_POR_TABATA ? 'text-text-tertiary' : 'text-amber-600 font-semibold'}`}
+                                            title={`El Tabata de la sala va con ${EJERCICIOS_POR_TABATA} ejercicios`}
+                                          >
+                                            ({boxExercises.length}/{EJERCICIOS_POR_TABATA})
+                                          </span>
+                                        ) : (
+                                          <span className="text-xs text-text-tertiary">({boxExercises.length})</span>
+                                        )}
                                         <button
                                           onClick={() => setEstacionAbierta({ sessionId: session.id, boxNumber: boxNum })}
                                           className="p-0.5 text-text-tertiary hover:text-brand"
@@ -2410,6 +2427,8 @@ export default function Routines() {
                 estacion={exerciseForm.isCooldown ? null : exerciseForm.boxNumber}
                 boxId={exerciseForm.isCooldown ? null : exerciseForm.boxId}
                 esperaEstacion={!exerciseForm.isCooldown}
+                // Tabata de la sala: sólo ejercicios con video (Mateo, 2026-12-07).
+                soloConVideo={!exerciseForm.isCooldown && estacionFormato.formato === 'Tabata'}
                 value={exerciseForm.exerciseId}
                 onChange={(id) => setExerciseForm({ ...exerciseForm, exerciseId: id })}
               />
