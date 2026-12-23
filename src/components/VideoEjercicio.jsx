@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { blobDe } from './tv/precargaBlob'
 
 // An exercise clip playing the way it was set up: framed by its crop, looping only the span
@@ -70,6 +70,33 @@ export default function VideoEjercicio({ src: srcPrincipal, srcRespaldo, poster,
     reproducirSeguro(v)
   }, [src])
 
+  // Medición (2026-12-23, sólo registra): cuánto tarda cada video desde que se pide hasta que corre, y de
+  // dónde salió. `ms` cuenta desde la fuente que terminó andando; `ms_total` suma los respaldos que fallaron
+  // antes. En layout effect para que el reloj arranque antes que cualquier evento del <video>.
+  const medicion = useRef({})
+  const pedidoEn = useRef(0)
+  useLayoutEffect(() => { pedidoEn.current = Date.now() }, [srcPrincipal])
+  useLayoutEffect(() => { medicion.current = { t0: Date.now(), datos: null, playing: null, enviado: false } }, [src])
+  const marcar = (paso) => {
+    const m = medicion.current
+    if (m.t0 && m[paso] == null) m[paso] = Date.now() - m.t0
+  }
+  const medirInicio = (v) => {
+    const m = medicion.current
+    if (!m.t0 || m.enviado || v.paused || v.currentTime <= inicio + 0.02) return
+    m.enviado = true
+    try {
+      if (!window.__tvEvento) return
+      const ahora = Date.now()
+      const codigo = (/\/(EJ\d+)\//.exec(srcRed || '') || [])[1] || String(srcRed || '').split('/').pop()
+      const origen = destinoDe(srcRed)
+      const memoria = /^blob:/.test(src || '')
+      const ms = ahora - m.t0
+      window.__tvEvento('video_inicio', `${codigo} en ${ms} ms · ${origen}${memoria ? ' (en memoria)' : ''}`,
+        { codigo, origen, memoria, ms, ms_total: ahora - pedidoEn.current, ms_datos: m.datos, ms_playing: m.playing, respaldos: nivel })
+    } catch (e) { /* sin telemetría */ }
+  }
+
   const destinoDe = (u) => (/tecno-videos\//.test(u) ? 'copia local' : /\/videos\//.test(u) && /^http:/.test(u) ? 'video viejo' : 'Supabase')
   const pasarAlRespaldo = useCallback((motivo) => {
     if (nivel >= respaldos.length) return
@@ -92,6 +119,7 @@ export default function VideoEjercicio({ src: srcPrincipal, srcRespaldo, poster,
 
   const alAvanzar = (ev) => {
     const v = ev.currentTarget
+    medirInicio(v)
     if (alProgreso) alProgreso(v.currentTime)
     if (!fin) return
     // A tenth of a second of slack: timeupdate fires every ~250ms, so testing for equality
@@ -111,9 +139,9 @@ export default function VideoEjercicio({ src: srcPrincipal, srcRespaldo, poster,
       // it returns to the chosen start rather than to zero.
       loop={!fin}
       onLoadedMetadata={(ev) => { alInicio(); insistir(ev) }}
-      onLoadedData={(ev) => { insistir(ev); if (onLoadedData) onLoadedData(ev) }}
+      onLoadedData={(ev) => { marcar('datos'); insistir(ev); if (onLoadedData) onLoadedData(ev) }}
       onCanPlay={(ev) => { insistir(ev); if (onCanPlay) onCanPlay(ev) }}
-      onPlaying={(ev) => { arranco.current = true; if (onPlaying) onPlaying(ev) }}
+      onPlaying={(ev) => { marcar('playing'); arranco.current = true; if (onPlaying) onPlaying(ev) }}
       onTimeUpdate={alAvanzar}
       onError={() => pasarAlRespaldo('error al cargar')}
       onEnded={alInicio}
