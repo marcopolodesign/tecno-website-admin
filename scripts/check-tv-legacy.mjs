@@ -26,6 +26,8 @@ import { readFileSync as __rf, readdirSync as __rd } from 'node:fs'
   { const ix = __rf('index.html', 'utf8'); if (!/function recargarPorVideo\([\s\S]{0,900}location\.reload\(\)/.test(ix) || !/function videoTrabado\(\)[\s\S]{0,300}recargarPorVideo\(/.test(ix) || !/reportarVideo\(v, 'no avanzó en '[\s\S]{0,400}?videoTrabado\(\)/.test(ix)) { console.error('✗ index.html: falta la recarga sola con videos trabados (videoTrabado)'); process.exit(1) } }
   // 2026-11-14: la TV reporta su estado y sus eventos al Monitor de TVs (tv_reportar).
   { const ix = __rf('index.html', 'utf8'); if (!/rpc\/tv_reportar/.test(ix) || !/tvEvento\('video_trabado'/.test(ix) || !/tvEvento\('recarga'/.test(ix)) { console.error('✗ index.html: falta la telemetría al Monitor de TVs (tv_reportar)'); process.exit(1) } }
+  // 2026-12-23: cada video reporta cuánto tardó en arrancar y de dónde salió (sólo medición).
+  if (!/__tvEvento\('video_inicio'/.test(__rf('src/components/VideoEjercicio.jsx', 'utf8')) || !/__tvEvento\('video_descarga'/.test(__rf('src/components/tv/precargaBlob.js', 'utf8')) || !/cont\.arranque/.test(__rf('index.html', 'utf8'))) { console.error('✗ falta la medición de arranque de los videos'); process.exit(1) }
   // 2026-11-18 prueba 4: la TV prueba el server local del gimnasio y reporta de dónde salió cada video.
   { const ix = __rf('index.html', 'utf8'); if (!/function sondaLocal\(\)/.test(ix) || !/origen: \/tecno-videos/.test(ix)) { console.error('✗ index.html: falta la sonda del server local / el origen de los videos'); process.exit(1) } }
   // 2026-11-18: un video trabado primero se rearma (sin recargar la página) antes de recargar.

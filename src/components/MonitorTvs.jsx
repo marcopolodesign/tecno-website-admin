@@ -85,6 +85,9 @@ function Tarjeta({ titulo, fila, eventos, activa, onClick }) {
             <span className={c.trabados ? 'text-amber-700' : ''}>trabados {c.trabados ?? 0}</span>
             <span className={c.errores ? 'text-red-600' : ''}>errores {c.errores ?? 0}</span>
             <span>cargada {hace(segDesde(fila.cargada_at))}</span>
+            {Object.entries(c.arranque || {}).map(([origen, a]) => (
+              <span key={origen}>{origen}: arranque {(a.suma / a.n / 1000).toFixed(1)} s · máx. {(a.max / 1000).toFixed(1)} s ({a.n})</span>
+            ))}
             {c.server_local && <span className={c.server_local.startsWith('no') ? 'text-red-600' : 'text-sky-700'}>server local {c.server_local}</span>}
           </div>
           {ultimo && (
@@ -217,7 +220,8 @@ export default function MonitorTvs() {
     const leer = async () => {
       const [a, b] = await Promise.all([
         supabase.from('tv_estado').select('*'),
-        supabase.from('tv_eventos').select('*').order('created_at', { ascending: false }).limit(200),
+        // Las mediciones de video son muchas: quedan en la tabla y resumidas en la tarjeta, no en el registro.
+        supabase.from('tv_eventos').select('*').not('tipo', 'in', '(video_inicio,video_descarga)').order('created_at', { ascending: false }).limit(200),
       ])
       if (!vivo) return
       if (a.error || b.error) { setError((a.error || b.error).message); return }
