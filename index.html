@@ -100,13 +100,6 @@
         }
         var teleTimer = null;
         function tvEvento(tipo, mensaje, datos, sincrono) {
-          // Medición de arranque por origen (2026-12-23): promedio y peor caso, para la tarjeta del monitor.
-          if (tipo === 'video_inicio' && datos) {
-            var claveA = datos.origen + (datos.memoria ? ' (memoria)' : '');
-            cont.arranque = cont.arranque || {};
-            var a = cont.arranque[claveA] || (cont.arranque[claveA] = { n: 0, suma: 0, max: 0 });
-            a.n++; a.suma += datos.ms_total; if (datos.ms_total > a.max) a.max = datos.ms_total;
-          }
           cola.push({ tipo: tipo, mensaje: corto(mensaje, 400), datos: datos || null });
           if (sincrono) { mandarTele(true); return; }
           if (!teleTimer) teleTimer = setTimeout(function () { teleTimer = null; mandarTele(); }, 1000);
